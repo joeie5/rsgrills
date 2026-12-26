@@ -1,103 +1,66 @@
+'use client';
+
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { ShoppingBag, Menu, X } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import Modal from '@/components/Modal/Modal';
+import Rosette from '@/components/Rosette/Rosette';
+import type { SiteSettings } from '@/lib/site';
 import styles from './Header.module.css';
 
-interface HeaderProps {
-  cartCount: number;
-  onCartClick: () => void;
-  settings?: any;
-}
+const LINKS = [
+  { href: '/', label: 'Menu' },
+  { href: '/services', label: 'Services' },
+  { href: '/media', label: 'Gallery' },
+  { href: '/contact', label: 'Contact' },
+];
 
-const Header = ({ cartCount, onCartClick, settings }: HeaderProps) => {
+const Header = ({ cartCount, onCartClick, settings }: { cartCount: number; onCartClick: () => void; settings: SiteSettings | null }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-
-  const toggleMenu = () => setIsMenuOpen(!isMenuOpen);
-  const closeMenu = () => setIsMenuOpen(false);
+  const pathname = usePathname();
+  const brand = settings?.hero_title?.trim() || 'RSGRILLS';
 
   return (
     <header className={styles.header}>
-      <div className={styles.container}>
-        <Link href="/" className={styles.logoGroup}>
-          <div className={styles.logoCircle}>
-             {settings?.logo_url ? (
-               <img 
-                 src={settings.logo_url} 
-                 alt={settings.hero_title || 'Logo'} 
-                 style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: '50%' }} 
-               />
-             ) : (
-               <span className={styles.logoPlaceholder}>{settings?.logo_text || 'K'}</span>
-             )}
-          </div>
-          <div className={styles.brandInfo}>
-            <h1 className={styles.brandName}>{settings?.hero_title || "RSGrills"}</h1>
-            <p className={styles.tagline}>{settings?.hero_subtitle || ""}</p>
-          </div>
+      <div className={`container ${styles.bar}`}>
+        <Link href="/" className={styles.brand}>
+          {settings?.logo_url
+            // eslint-disable-next-line @next/next/no-img-element -- admin-supplied logo of unknown size
+            ? <img src={settings.logo_url} alt="" className={styles.logo} />
+            : <Rosette size={44} className={styles.mark}>{settings?.logo_text || 'R'}</Rosette>}
+          <span>{brand}</span>
         </Link>
 
-        {/* Desktop Navigation Menu */}
-        <nav className={styles.navMenu}>
-          <Link href="/" className={styles.navLink}>HOME</Link>
-          <Link href="/services" className={styles.navLink}>SERVICES</Link>
-          <Link href="/media" className={styles.navLink}>MEDIA</Link>
-          <Link href="/contact" className={styles.navLink}>CONTACT</Link>
+        <nav className={styles.nav} aria-label="Main">
+          {LINKS.map(l => (
+            <Link key={l.href} href={l.href} aria-current={pathname === l.href ? 'page' : undefined}>{l.label}</Link>
+          ))}
         </nav>
-        
-        <div className={styles.actions}>
-          <button 
-            className={styles.cartBtn} 
-            aria-label="View Cart"
-            onClick={onCartClick}
-            type="button"
-          >
-            <ShoppingBag size={24} />
-            {cartCount > 0 && <span className={styles.cartBadge}>{cartCount}</span>}
-          </button>
 
-          <button 
-            className={styles.menuToggle} 
-            onClick={toggleMenu}
-            aria-label={isMenuOpen ? "Close Menu" : "Open Menu"}
-          >
-            {isMenuOpen ? <X size={28} /> : <Menu size={28} />}
+        <div className={styles.actions}>
+          <button type="button" className={styles.cart} onClick={onCartClick} aria-label={`Your order, ${cartCount} items`}>
+            <ShoppingBag size={20} aria-hidden="true" />
+            <span className={styles.cartLabel}>Your order</span>
+            <span key={cartCount} className={styles.count}>{cartCount}</span>
+          </button>
+          <button type="button" className={styles.toggle} onClick={() => setIsMenuOpen(true)} aria-label="Open navigation">
+            <Menu size={26} />
           </button>
         </div>
       </div>
 
-      {/* Mobile Navigation Drawer */}
-      <AnimatePresence>
-        {isMenuOpen && (
-          <>
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={closeMenu}
-              className={styles.overlay}
-            />
-            <motion.div 
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
-              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-              className={styles.mobileMenu}
-            >
-              <nav className={styles.mobileNav}>
-                <Link href="/" className={styles.mobileNavLink} onClick={closeMenu}>HOME</Link>
-                <Link href="/services" className={styles.mobileNavLink} onClick={closeMenu}>SERVICES</Link>
-                <Link href="/media" className={styles.mobileNavLink} onClick={closeMenu}>MEDIA</Link>
-                <Link href="/contact" className={styles.mobileNavLink} onClick={closeMenu}>CONTACT</Link>
-              </nav>
-
-              <div className={styles.mobileFooter}>
-                <p>© {new Date().getFullYear()} RSGrills Catering</p>
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+      <Modal open={isMenuOpen} onClose={() => setIsMenuOpen(false)} label="Navigation" variant="side">
+        <div className={styles.drawer}>
+          <button type="button" className={styles.close} onClick={() => setIsMenuOpen(false)} aria-label="Close navigation"><X size={26} /></button>
+          <nav>
+            {LINKS.map(l => (
+              <Link key={l.href} href={l.href} onClick={() => setIsMenuOpen(false)} aria-current={pathname === l.href ? 'page' : undefined}>{l.label}</Link>
+            ))}
+          </nav>
+          <div className="print-band" />
+        </div>
+      </Modal>
     </header>
   );
 };

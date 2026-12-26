@@ -1,104 +1,23 @@
-.hero {
-  background-color: var(--bg-dark);
-  color: white;
-  padding: 4rem 1rem 3rem;
-  text-align: center;
-  position: relative;
-  overflow: hidden;
-}
-
-/* Subtle glow effect behind logo */
-.hero::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 300px;
-  height: 300px;
-  background: radial-gradient(circle, rgba(255, 140, 0, 0.15) 0%, transparent 70%);
-  pointer-events: none;
-}
-
-.container {
-  max-width: 800px;
-  margin: 0 auto;
-  position: relative;
-  z-index: 1;
-}
-
-.logoWrapper {
-  margin-bottom: 2rem;
-  display: flex;
-  justify-content: center;
-}
-
-.largeLogo {
-  width: 100px;
-  height: 100px;
-  background: white;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 4px solid var(--primary);
-  box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
-}
-
-.logoText {
-  font-size: 3rem;
-  font-weight: 900;
-  color: var(--bg-dark);
-}
-
-.title {
-  font-family: var(--font-heading);
-  font-size: 2.5rem;
-  font-weight: 800;
-  margin-bottom: 0.5rem;
-  letter-spacing: -0.03em;
-}
-
-.subtitle {
-  font-size: 1rem;
-  color: #ccc;
-  margin-bottom: 2.5rem;
-  font-weight: 400;
-}
-
-.infoGrid {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 1rem;
-}
-
-.infoPill {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  background-color: rgba(255, 255, 255, 0.1);
-  padding: 0.6rem 1.25rem;
-  border-radius: 9999px;
-  font-size: 0.85rem;
-  font-weight: 500;
-  transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: white;
-}
-
-.infoPill:hover {
-  background-color: rgba(255, 255, 255, 0.2);
-  transform: translateY(-2px);
-  border-color: var(--primary);
-}
-
-.icon {
-  color: var(--primary);
-}
-
-@media (max-width: 640px) {
-  .title {
-    font-size: 1.75rem;
-  }
+.hero { overflow: clip; transition: background-color .6s, color .4s; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 2rem; min-height: min(calc(100svh - var(--header-height) - 56px), 800px); padding-top: 2rem; padding-bottom: 2rem; }
+.copy h1 { font-size: clamp(2.9rem, 6.2vw, 6.25rem); font-weight: 800; line-height: .92; letter-spacing: -.05em; text-wrap: balance; }
+.copy p { margin: 1.75rem 0 2.25rem; max-width: 40ch; font-size: 1.2rem; line-height: 1.55; }
+.cta { display: flex; flex-wrap: wrap; align-items: center; gap: 1.75rem; }
+.link { font-weight: 650; padding: .75rem 0; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.link:hover { text-decoration-thickness: 4px; }
+.stage { position: relative; display: grid; justify-items: center; }
+.plate { grid-area: 1 / 1; width: min(100%, 620px, calc(100svh - 230px)); min-width: 280px; cursor: grab; touch-action: pan-y; }
+.plate:active { cursor: grabbing; }
+.plate img { display: block; width: 100%; height: auto; border-radius: 50%; user-select: none; }
+.control { position: relative; z-index: 1; margin-top: -2.5rem; display: flex; align-items: center; background: #fff; color: var(--ink); border-radius: 999px; padding: .35rem; }
+.control > button { min-width: 48px; min-height: 48px; display: grid; place-items: center; border-radius: 999px; color: inherit; }
+.control > button:hover:not(:disabled) { background: var(--mist); }
+.control .dish { width: 220px; line-height: 1.35; }
+.dish strong { font-family: var(--font-heading); font-size: 1.1rem; }
+.dish span { font-size: .92rem; color: var(--soft); }
+@media (max-width: 860px) {
+  .grid { grid-template-columns: minmax(0, 1fr); gap: 2rem; padding-top: 2.5rem; min-height: 0; }
+  .plate { width: min(86vw, 480px); }
+  .copy p { margin: 1.1rem 0 1.5rem; font-size: 1.1rem; }
+  .control .dish { width: min(200px, 48vw); }
 }

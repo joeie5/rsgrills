@@ -1,440 +1,274 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { X, ShoppingBag, Truck, MapPin, ArrowLeft } from 'lucide-react';
+import React, { useState } from 'react';
+import { X, Truck, Store, ArrowLeft, Minus, Plus } from 'lucide-react';
+import Modal from '@/components/Modal/Modal';
+import Rosette from '@/components/Rosette/Rosette';
 import { supabase } from '@/lib/supabase';
+import { money, whatsappLink, type CartItem, type PickupLocation, type Zone } from '@/lib/site';
 import styles from './CartSidebar.module.css';
-
-interface CartItem {
-  id: string;
-  cartItemId?: string;
-  name: string;
-  price: number;
-  quantity: number;
-  comboSelections?: any;
-}
 
 interface CartSidebarProps {
   isOpen: boolean;
   onClose: () => void;
   items: CartItem[];
   onUpdateQuantity: (id: string, delta: number) => void;
-  onRemove: (id: string) => void;
   onClearCart: () => void;
-  deliveryZones: { id: string; name: string; price: number }[];
-  pickupLocations: { id: string; name: string; address: string; opening_hours: string; price: number }[];
+  deliveryZones: Zone[];
+  pickupLocations: PickupLocation[];
+  isStoreOpen: boolean;
 }
 
-const CartSidebar = ({ 
-  isOpen, 
-  onClose, 
-  items, 
-  onUpdateQuantity, 
-  onRemove,
-  onClearCart,
-  deliveryZones,
-  pickupLocations 
-}: CartSidebarProps) => {
-  const [step, setStep] = useState(1); // 1: Review, 2: Method, 3: Zone/Location, 4: Name
-  const [deliveryType, setDeliveryType] = useState<'delivery' | 'pickup' | null>(null);
-  const [selectedZone, setSelectedZone] = useState<{ id: string; name: string; price: number } | null>(null);
-  const [selectedPickup, setSelectedPickup] = useState<{ id: string; name: string; address: string; opening_hours: string; price: number } | null>(null);
+type Step = 'cart' | 'method' | 'place' | 'details' | 'done';
+const BACK: Partial<Record<Step, Step>> = { method: 'cart', place: 'method', details: 'place' };
+
+const CartSidebar = ({ isOpen, onClose, items, onUpdateQuantity, onClearCart, deliveryZones, pickupLocations, isStoreOpen }: CartSidebarProps) => {
+  const [step, setStep] = useState<Step>('cart');
+  const [method, setMethod] = useState<'delivery' | 'pickup'>('delivery');
+  const [zone, setZone] = useState<Zone | null>(null);
+  const [pickup, setPickup] = useState<PickupLocation | null>(null);
   const [customerName, setCustomerName] = useState('');
-  const [paymentMode, setPaymentMode] = useState<'full' | '40_percent'>('full');
+  const [payment, setPayment] = useState<'full' | '40_percent'>('full');
   const [couponInput, setCouponInput] = useState('');
-  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; percentage: number } | null>(null);
-  const [isCouponsLoading, setIsCouponsLoading] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [coupon, setCoupon] = useState<{ code: string; percentage: number } | null>(null);
+  const [couponError, setCouponError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [placed, setPlaced] = useState<{ url: string; ref: string | null } | null>(null);
 
-  const subtotal = items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-  const discountAmount = appliedCoupon ? (subtotal * appliedCoupon.percentage) / 100 : 0;
-  const discountedSubtotal = subtotal - discountAmount;
-  const deliveryFee = deliveryType === 'delivery' && selectedZone ? selectedZone.price : (deliveryType === 'pickup' && selectedPickup ? selectedPickup.price : 0);
-  const total = discountedSubtotal + deliveryFee;
-  const amountDueNow = paymentMode === '40_percent' ? total * 0.4 : total;
+  const place = method === 'delivery' ? zone : pickup;
+  const subtotal = items.reduce((sum, i) => sum + i.price * i.quantity, 0);
+  const discount = coupon ? (subtotal * coupon.percentage) / 100 : 0;
+  const fee = place?.price ?? 0;
+  const total = subtotal - discount + fee;
+  // Coupons can't be combined with the 40% downpayment.
+  const isDownpayment = payment === '40_percent' && !coupon;
+  const dueNow = isDownpayment ? total * 0.4 : total;
 
-  useEffect(() => {
-    // Reset coupon if items change
-    setAppliedCoupon(null);
-  }, [items]);
-
-  useEffect(() => {
-    // Force full payment if a coupon is applied
-    if (appliedCoupon) {
-      setPaymentMode('full');
+  const close = () => {
+    onClose();
+    if (step === 'done') {
+      setStep('cart');
+      setPlaced(null);
+      setCoupon(null);
+      setCouponInput('');
     }
-  }, [appliedCoupon]);
-
-  if (!isOpen) return null;
-
-  const handleStep2Select = (type: 'delivery' | 'pickup') => {
-    setDeliveryType(type);
-    setStep(3);
   };
 
-  const handleApplyCoupon = async () => {
-    if (!couponInput) return;
-    setIsCouponsLoading(true);
-    const { data, error } = await supabase
-      .from('coupons')
-      .select('*')
-      .eq('code', couponInput.toUpperCase())
-      .eq('is_active', true)
-      .single();
-
-    if (error || !data) {
-      alert('Invalid or inactive coupon code');
-      setAppliedCoupon(null);
-    } else {
-      const now = new Date();
-      const validFrom = new Date(data.valid_from);
-      const validUntil = data.valid_until ? new Date(data.valid_until) : null;
-
-      if (now < validFrom || (validUntil && now > validUntil)) {
-        alert('This coupon is not valid at this time');
-        setAppliedCoupon(null);
-      } else {
-        setAppliedCoupon({ code: data.code, percentage: data.percentage_off });
-      }
+  const applyCoupon = async () => {
+    if (!couponInput.trim()) return;
+    setBusy(true);
+    setCouponError('');
+    const { data } = await supabase.from('coupons').select('*').eq('code', couponInput.trim().toUpperCase()).eq('is_active', true).single();
+    setBusy(false);
+    if (!data) return setCouponError("We don't recognise that code. Check the spelling and try again.");
+    const now = Date.now();
+    const DAY = 86_400_000;
+    // valid_until is stored as the start of its last day; the coupon runs through that day.
+    if (now < Date.parse(data.valid_from) || (data.valid_until && now >= Date.parse(data.valid_until) + DAY)) {
+      return setCouponError("That code isn't valid today.");
     }
-    setIsCouponsLoading(false);
+    setCoupon({ code: data.code, percentage: data.percentage_off });
   };
 
-  const handleSubmitOrder = async () => {
-    if (!customerName || !deliveryType) return;
-    setIsSubmitting(true);
+  const placeOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customerName.trim() || !place || !items.length || !isStoreOpen || busy) return;
+    setBusy(true);
+    // Opened during the click so browsers don't block it; pointed at WhatsApp once the order is saved.
+    const tab = window.open('', '_blank');
 
+    let ref: string | null = null;
     try {
-      // 1. Attempt to Save to Supabase (Dashboard Sync)
-      let orderId = 'NEW';
-      const { data, error: dbError } = await supabase.from('orders').insert([{
-        customer_name: customerName,
+      const { data, error } = await supabase.from('orders').insert([{
+        customer_name: customerName.trim(),
         total_price: total,
         status: 'pending',
-        delivery_zone_id: deliveryType === 'delivery' ? selectedZone?.id : null,
-        pickup_location_id: deliveryType === 'pickup' ? selectedPickup?.id : null,
-        items: items,
-        subtotal: subtotal,
-        delivery_fee: deliveryFee,
-        is_downpayment: paymentMode === '40_percent',
-        amount_due_now: amountDueNow,
-        applied_coupon: appliedCoupon?.code || null
+        delivery_zone_id: method === 'delivery' ? zone?.id : null,
+        pickup_location_id: method === 'pickup' ? pickup?.id : null,
+        items,
+        subtotal,
+        delivery_fee: fee,
+        is_downpayment: isDownpayment,
+        amount_due_now: dueNow,
+        applied_coupon: coupon?.code || null,
       }]).select().single();
-
-      if (dbError) {
-        console.error('Database sync failed:', dbError);
-        const errorDetails = `Error ${dbError.code}: ${dbError.message}${dbError.details ? ` (${dbError.details})` : ''}`;
-        alert(`Dashboard Sync Warning!\n\n${errorDetails}\n\nYou can proceed to WhatsApp, but the dashboard record might be missing.`);
-      } else if (data) {
-        orderId = data.id.slice(0, 8);
-      }
-
-      // 2. Generate WhatsApp Message
-      const itemsList = items.map(i => {
-         let line = `• ${i.name} (x${i.quantity})`;
-         if (i.comboSelections && Object.keys(i.comboSelections).length > 0) {
-            const opts = Object.entries(i.comboSelections).map(([grp, selections]: [string, any]) => 
-               `\n  - ${grp}: ${selections.map((s: any) => s.name).join(', ')}`
-            ).join('');
-            line += opts;
-         }
-         line += ` - £${(i.price * i.quantity).toLocaleString()}`;
-         return line;
-      }).join('\n');
-      const orderSummary = `
-*New Order from ${customerName}*
---------------------------
-*Items:*
-${itemsList}
-
-*Subtotal:* £${subtotal.toLocaleString()}
-${appliedCoupon ? `*Discount (${appliedCoupon.percentage}%):* -£${discountAmount.toLocaleString()}` : ''}
-*${deliveryType === 'delivery' ? 'Delivery' : 'Pickup'} Fee:* £${deliveryFee.toLocaleString()}
---------------------------
-*Total:* £${total.toLocaleString()}
-*Payment:* ${paymentMode === 'full' ? 'Full Payment' : '40% Downpayment'}
-*Amount Due Now:* £${amountDueNow.toLocaleString()}
-
-*Order Ref:* #${orderId}
-`.trim();
-
-      const encodedMessage = encodeURIComponent(orderSummary);
-      const whatsappUrl = `https://wa.me/2347025206883?text=${encodedMessage}`;
-
-      // 3. Cleanup
-      localStorage.removeItem('rsgrills_cart');
-      onClearCart();
-      onClose();
-
-      // 4. Redirect
-      window.open(whatsappUrl, '_blank');
-    } catch (err: any) {
-      alert(`Error: ${err.message}`);
-    } finally {
-      setIsSubmitting(false);
+      if (error) console.error('Order was not saved to the dashboard:', error);
+      else ref = data.id.slice(0, 8);
+    } catch (err) {
+      console.error('Order was not saved to the dashboard:', err);
     }
+
+    const lines = items.map(i => {
+      const choices = Object.entries(i.comboSelections ?? {}).filter(([, s]) => s.length)
+        .map(([group, s]) => `\n  - ${group}: ${s.map(o => o.name).join(', ')}`).join('');
+      return `• ${i.name.trim()} (x${i.quantity})${choices} - ${money(i.price * i.quantity)}`;
+    });
+    const message = [
+      `*New Order from ${customerName.trim()}*`,
+      '--------------------------',
+      '*Items:*',
+      ...lines,
+      '',
+      `*Subtotal:* ${money(subtotal)}`,
+      ...(coupon ? [`*Discount (${coupon.percentage}%):* -${money(discount)}`] : []),
+      `*${method === 'delivery' ? 'Delivery' : 'Pickup'}:* ${place.name} (${money(fee)})`,
+      '--------------------------',
+      `*Total:* ${money(total)}`,
+      `*Payment:* ${isDownpayment ? '40% Downpayment' : 'Full Payment'}`,
+      `*Amount Due Now:* ${money(dueNow)}`,
+      '',
+      `*Order Ref:* ${ref ? `#${ref}` : 'NEW'}`,
+    ].join('\n');
+
+    const url = whatsappLink(message);
+    if (tab) {
+      tab.opener = null;
+      tab.location.href = url;
+    }
+    setPlaced({ url, ref });
+    setStep('done');
+    setBusy(false);
+    onClearCart();
   };
 
+  const title = { cart: 'Your order', method: 'Delivery or pickup?', place: method === 'delivery' ? 'Where to?' : 'Pick up from', details: 'Nearly there', done: 'One last step' }[step];
+  const back = BACK[step];
+  const showEmpty = items.length === 0 && step !== 'done';
+
   return (
-    <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.sidebar} onClick={(e) => e.stopPropagation()}>
+    <Modal open={isOpen} onClose={close} label="Your order" variant="side">
+      <div className={styles.sidebar}>
         <header className={styles.header}>
-          <button className={styles.closeBtn} onClick={onClose}>
-            <X size={24} />
-          </button>
-          <div className={styles.headerTitle}>
-             {step > 1 && (
-               <button className={styles.backBtn} onClick={() => setStep(step - 1)}>
-                  <ArrowLeft size={18} />
-               </button>
-             )}
-             <h2>{step === 1 ? 'Your Cart' : step === 2 ? 'Method' : step === 3 ? (deliveryType === 'delivery' ? 'Select Zone' : 'Select Pickup Point') : 'Checkout'}</h2>
-          </div>
+          {back && !showEmpty && <button type="button" className={styles.icon} onClick={() => setStep(back)} aria-label="Back"><ArrowLeft size={22} /></button>}
+          <h2>{showEmpty ? 'Your order' : title}</h2>
+          <button type="button" className={styles.icon} onClick={close} aria-label="Close"><X size={24} /></button>
         </header>
 
-        <div className={styles.content}>
-          {step === 1 && (
-            <div className={styles.itemList}>
-              {items.length === 0 ? (
-                <div className={styles.emptyCart}>
-                  <ShoppingBag size={64} className={styles.emptyIcon} />
-                  <p>Your cart is empty</p>
-                  <button className={styles.continueBtn} onClick={onClose}>Continue Shopping</button>
-                </div>
-              ) : (
-                items.map(item => (
-                  <div key={item.cartItemId || item.id} className={styles.item}>
-                    <div className={styles.itemInfo}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                        <h3 style={{ margin: 0 }}>{item.name}</h3>
-                        <p style={{ margin: 0, fontWeight: 700 }}>£{item.price.toLocaleString()}</p>
-                      </div>
-                      
-                      {item.comboSelections && Object.keys(item.comboSelections).length > 0 && (
-                        <div style={{ fontSize: '0.75rem', color: '#666', marginTop: '0.4rem', borderLeft: '2px solid #eee', paddingLeft: '0.5rem' }}>
-                          {Object.entries(item.comboSelections).map(([group, selections]: [string, any]) => (
-                            <div key={group} style={{ marginBottom: '2px' }}>
-                               <strong style={{ fontWeight: 600 }}>{group}:</strong>{' '}
-                               <span>{selections.map((s: any) => `${s.name}${s.price > 0 ? ` (+£${s.price})` : ''}`).join(', ')}</span>
-                            </div>
+        {showEmpty ? (
+          <div className={styles.empty}>
+            <Rosette size={120} />
+            <p>Nothing here yet. Add a dish and it will show up here.</p>
+            <button type="button" className="pill gold" onClick={close}>Browse the menu</button>
+          </div>
+        ) : (
+          <>
+            {step === 'cart' && (
+              <>
+                <ul className={styles.content}>
+                  {items.map(item => {
+                    const key = item.cartItemId || item.id;
+                    return (
+                      <li key={key} className={styles.item}>
+                        <div>
+                          <h3>{item.name}</h3>
+                          {Object.entries(item.comboSelections ?? {}).filter(([, s]) => s.length).map(([group, s]) => (
+                            <p key={group}>{group}: {s.map(o => o.name + (o.price > 0 ? ` (+${money(o.price)})` : '')).join(', ')}</p>
                           ))}
+                          {item.size && <p>{item.size}</p>}
                         </div>
-                      )}
-                    </div>
-                    <div className={styles.controls} style={{ marginTop: '0.5rem', alignSelf: 'flex-end' }}>
-                      <button onClick={() => onUpdateQuantity(item.cartItemId || item.id, -1)}>-</button>
-                      <span>{item.quantity}</span>
-                      <button onClick={() => onUpdateQuantity(item.cartItemId || item.id, 1)}>+</button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
-
-          {step === 2 && (
-            <div className={styles.options}>
-              <button 
-                className={`${styles.optionBtn} ${deliveryType === 'delivery' ? styles.activeOption : ''}`}
-                onClick={() => handleStep2Select('delivery')}
-              >
-                <div className={styles.optionContent}>
-                   <Truck size={24} />
-                   <div>
-                     <strong>Home Delivery</strong>
-                     <p>Get it delivered to your doorstep</p>
-                   </div>
-                </div>
-              </button>
-              
-              <button 
-                className={`${styles.optionBtn} ${deliveryType === 'pickup' ? styles.activeOption : ''}`}
-                onClick={() => handleStep2Select('pickup')}
-              >
-                <div className={styles.optionContent}>
-                   <MapPin size={24} />
-                   <div>
-                     <strong>Pickup</strong>
-                     <p>Collect from our Peterborough location</p>
-                   </div>
-                </div>
-              </button>
-            </div>
-          )}
-
-          {step === 3 && (
-            <div className={styles.zoneList}>
-              {deliveryType === 'delivery' ? (
-                deliveryZones.map(zone => (
-                  <button 
-                    key={zone.id} 
-                    className={`${styles.zoneBtn} ${selectedZone?.id === zone.id ? styles.activeZone : ''}`}
-                    onClick={() => {
-                      setSelectedZone(zone);
-                      setStep(4);
-                    }}
-                  >
-                    <span>{zone.name}</span>
-                    <strong>£{zone.price.toLocaleString()}</strong>
+                        <strong>{money(item.price * item.quantity)}</strong>
+                        <div className={styles.stepper}>
+                          <button type="button" onClick={() => onUpdateQuantity(key, -1)} aria-label={`One less ${item.name}`}><Minus size={16} /></button>
+                          <span>{item.quantity}</span>
+                          <button type="button" onClick={() => onUpdateQuantity(key, 1)} aria-label={`One more ${item.name}`}><Plus size={16} /></button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <footer className={styles.footer}>
+                  <div className={styles.row}><span>Subtotal</span><strong>{money(subtotal)}</strong></div>
+                  <button type="button" className="pill gold" disabled={!isStoreOpen} onClick={() => setStep('method')}>
+                    {isStoreOpen ? 'Continue' : 'Not taking orders right now'}
                   </button>
-                ))
-              ) : (
-                pickupLocations.map(loc => (
-                  <button 
-                    key={loc.id} 
-                    className={`${styles.zoneBtn} ${selectedPickup?.id === loc.id ? styles.activeZone : ''}`}
-                    style={{ flexDirection: 'column', alignItems: 'flex-start', padding: '1rem' }}
-                    onClick={() => {
-                      setSelectedPickup(loc);
-                      setStep(4);
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
-                      <span style={{ fontWeight: 700 }}>{loc.name}</span>
-                      <strong style={{ color: 'var(--primary)', fontSize: '0.85rem' }}>£{loc.price?.toLocaleString() || '0.00'}</strong>
+                </footer>
+              </>
+            )}
+
+            {step === 'method' && (
+              <div className={styles.content}>
+                <button type="button" className={styles.choice} onClick={() => { setMethod('delivery'); setStep('place'); }}>
+                  <Truck size={26} aria-hidden="true" /><span><strong>Delivery</strong>We bring it to your door</span>
+                </button>
+                <button type="button" className={styles.choice} onClick={() => { setMethod('pickup'); setStep('place'); }}>
+                  <Store size={26} aria-hidden="true" /><span><strong>Pickup</strong>Collect it from one of our points</span>
+                </button>
+              </div>
+            )}
+
+            {step === 'place' && (
+              <div className={styles.content}>
+                {method === 'delivery'
+                  ? deliveryZones.map(z => (
+                    <button type="button" key={z.id} className={styles.choice} aria-pressed={zone?.id === z.id} onClick={() => { setZone(z); setStep('details'); }}>
+                      <span><strong>{z.name}</strong></span><b>{money(z.price)}</b>
+                    </button>
+                  ))
+                  : pickupLocations.map(l => (
+                    <button type="button" key={l.id} className={styles.choice} aria-pressed={pickup?.id === l.id} onClick={() => { setPickup(l); setStep('details'); }}>
+                      <span><strong>{l.name}</strong>{l.address}<br />{l.opening_hours}</span><b>{money(l.price ?? 0)}</b>
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            {step === 'details' && place && (
+              <form className={styles.form} onSubmit={placeOrder}>
+                <div className={styles.content}>
+                  <label className={styles.field}>Your full name
+                    <input required autoComplete="name" value={customerName} onChange={e => setCustomerName(e.target.value)} />
+                  </label>
+
+                  <fieldset className={styles.pay}>
+                    <legend>How much now?</legend>
+                    <label><input type="radio" name="payment" checked={!isDownpayment} onChange={() => setPayment('full')} /><span>Full payment</span></label>
+                    <label><input type="radio" name="payment" checked={isDownpayment} disabled={!!coupon} onChange={() => setPayment('40_percent')} /><span>40% downpayment</span></label>
+                  </fieldset>
+                  {coupon && <p className={styles.hint}>Downpayment isn&apos;t available with a coupon.</p>}
+
+                  <div>
+                    <label className={styles.field} htmlFor="coupon">Coupon code</label>
+                    <div className={styles.coupon}>
+                      <input id="coupon" value={couponInput} disabled={!!coupon} onChange={e => { setCouponInput(e.target.value); setCouponError(''); }}
+                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); applyCoupon(); } }} />
+                      {coupon
+                        ? <button type="button" onClick={() => { setCoupon(null); setCouponInput(''); }}>Remove</button>
+                        : <button type="button" onClick={applyCoupon} disabled={busy || !couponInput.trim()}>Apply</button>}
                     </div>
-                    <span style={{ fontSize: '0.8rem', color: '#666', fontWeight: 400 }}>{loc.address}</span>
-                  </button>
-                ))
-              )}
-            </div>
-          )}
-
-          {step === 4 && (
-            <div className={styles.form}>
-               <div className={styles.formGroup}>
-                 <label>Your Full Name</label>
-                 <input 
-                   type="text" 
-                   value={customerName} 
-                   onChange={(e) => setCustomerName(e.target.value)}
-                   placeholder="Enter your name"
-                 />
-               </div>
-
-               <div className={styles.couponSection}>
-                 <label>Coupon Code</label>
-                 <div className={styles.couponInputGroup}>
-                   <input 
-                     type="text" 
-                     value={couponInput} 
-                     onChange={(e) => setCouponInput(e.target.value)}
-                     placeholder="Enter code"
-                     disabled={!!appliedCoupon}
-                   />
-                   {appliedCoupon ? (
-                     <button onClick={() => { setAppliedCoupon(null); setCouponInput(''); }} className={styles.removeCouponBtn}>Remove</button>
-                   ) : (
-                     <button onClick={handleApplyCoupon} disabled={isCouponsLoading || !couponInput}>Apply</button>
-                   )}
-                 </div>
-                 {appliedCoupon && <p className={styles.couponSuccess}>Coupon "{appliedCoupon.code}" applied! ({appliedCoupon.percentage}% OFF)</p>}
-               </div>
-
-               <div className={styles.paymentSection}>
-                 <label>Payment Option</label>
-                 <div className={styles.paymentToggle}>
-                   <button 
-                     className={paymentMode === 'full' ? styles.activeToggle : ''} 
-                     onClick={() => setPaymentMode('full')}
-                   >
-                     Full Payment
-                   </button>
-                   <button 
-                     className={paymentMode === '40_percent' ? styles.activeToggle : ''} 
-                     onClick={() => setPaymentMode('40_percent')}
-                     disabled={!!appliedCoupon}
-                   >
-                     40% Downpayment
-                   </button>
-                 </div>
-                 {appliedCoupon && <p style={{ fontSize: '0.75rem', color: '#666', marginTop: '0.25rem' }}>* Downpayment is not available with coupons.</p>}
-               </div>
-               
-                {deliveryType === 'pickup' && selectedPickup && (
-                  <div style={{ 
-                    backgroundColor: '#f9f9f9', 
-                    padding: '1rem', 
-                    borderRadius: '12px', 
-                    marginBottom: '1rem',
-                    border: '1px solid #eee'
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem', color: 'var(--primary)' }}>
-                       <MapPin size={18} />
-                       <strong style={{ fontSize: '0.9rem' }}>{selectedPickup.name}</strong>
-                    </div>
-                    <p style={{ fontSize: '0.85rem', color: '#666', lineHeight: '1.4' }}>
-                      {selectedPickup.address}<br />
-                      <span style={{ fontSize: '0.75rem' }}>({selectedPickup.opening_hours})</span>
+                    <p role="status" className={couponError ? styles.error : styles.success}>
+                      {couponError || (coupon ? `${coupon.code} applied: ${coupon.percentage}% off` : '')}
                     </p>
                   </div>
-                )}
 
-               <div className={styles.summary}>
-                 <div className={styles.summaryRow}>
-                   <span>Subtotal</span>
-                   <span>£{subtotal.toLocaleString()}</span>
-                 </div>
-                 {appliedCoupon && (
-                   <div className={styles.summaryRow} style={{ color: '#22c55e', fontWeight: 600 }}>
-                     <span>Discount ({appliedCoupon.percentage}%)</span>
-                     <span>−£{discountAmount.toLocaleString()}</span>
-                   </div>
-                 )}
-                 {deliveryType === 'delivery' && selectedZone && (
-                   <div className={styles.summaryRow}>
-                     <span>Delivery Fee ({selectedZone.name})</span>
-                     <span>£{deliveryFee.toLocaleString()}</span>
-                   </div>
-                 )}
-                 {deliveryType === 'pickup' && selectedPickup && (
-                   <div className={styles.summaryRow}>
-                     <span>Pickup Fee ({selectedPickup.name})</span>
-                     <span>£{selectedPickup.price?.toLocaleString() || '0.00'}</span>
-                   </div>
-                 )}
-                 <div className={`${styles.summaryRow} ${styles.totalRow}`}>
-                   <span>Total</span>
-                   <span>£{total.toLocaleString()}</span>
-                 </div>
-                 {paymentMode === '40_percent' && (
-                    <div className={`${styles.summaryRow} ${styles.dueNowRow}`}>
-                      <span>Amount Due Now (40%)</span>
-                      <span>£{amountDueNow.toLocaleString()}</span>
-                    </div>
-                 )}
-               </div>
-            </div>
-          )}
-        </div>
-
-        {items.length > 0 && (
-          <footer className={styles.footer}>
-            {step === 1 && (
-              <button className={styles.primaryBtn} onClick={() => setStep(2)}>
-                Checkout - £{subtotal.toLocaleString()}
-              </button>
-            )}
-            
-            {step === 2 && deliveryType && (
-              <button className={styles.primaryBtn} onClick={() => setStep(3)}>
-                {deliveryType === 'delivery' ? 'Select Zone' : 'Select Location'}
-              </button>
+                  <div className={styles.summary}>
+                    <div className={styles.row}><span>Subtotal</span><span>{money(subtotal)}</span></div>
+                    {coupon && <div className={styles.row}><span>Discount</span><span>−{money(discount)}</span></div>}
+                    <div className={styles.row}><span>{method === 'delivery' ? 'Delivery' : 'Pickup'}, {place.name}</span><span>{money(fee)}</span></div>
+                    <div className={`${styles.row} ${styles.total}`}><span>Total</span><span>{money(total)}</span></div>
+                    {isDownpayment && <div className={styles.row}><span>Due now (40%)</span><strong>{money(dueNow)}</strong></div>}
+                  </div>
+                </div>
+                <footer className={styles.footer}>
+                  <button type="submit" className="pill gold" disabled={busy || !customerName.trim() || !isStoreOpen}>
+                    {busy ? 'One moment…' : `Place order, ${money(dueNow)}`}
+                  </button>
+                  <p className={styles.hint}>Your order opens in WhatsApp, where we confirm it and arrange payment.</p>
+                </footer>
+              </form>
             )}
 
-            {step === 4 && (
-              <button 
-                className={styles.primaryBtn} 
-                disabled={!customerName || isSubmitting}
-                onClick={handleSubmitOrder}
-              >
-                {isSubmitting ? 'Processing...' : `Place Order - £${amountDueNow.toLocaleString()}`}
-              </button>
+            {step === 'done' && placed && (
+              <div className={styles.empty} role="status">
+                <Rosette size={120} />
+                <p><strong>Send your order in WhatsApp to confirm it.</strong></p>
+                <p>{placed.ref ? `Your reference is #${placed.ref}.` : 'Your order details are in the message.'} If WhatsApp didn&apos;t open, use the button below.</p>
+                <a className="pill gold" href={placed.url} target="_blank" rel="noopener noreferrer">Open WhatsApp</a>
+              </div>
             )}
-          </footer>
+          </>
         )}
       </div>
-    </div>
+    </Modal>
   );
 };
 

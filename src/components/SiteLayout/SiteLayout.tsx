@@ -1,21 +1,24 @@
 'use client';
 
-import React, { useState, useEffect, createContext, useContext } from 'react';
+import React, { useState, useEffect, useRef, useCallback, createContext, useContext } from 'react';
+import { ShoppingBag } from 'lucide-react';
 import Header from '@/components/Header/Header';
 import Footer from '@/components/Footer/Footer';
 import CartSidebar from '@/components/CartSidebar/CartSidebar';
 import { supabase } from '@/lib/supabase';
-import styles from '@/app/page.module.css';
+import { money, selectionsTotal, type CartItem, type ComboSelections, type PickupLocation, type Product, type SiteSettings, type Zone } from '@/lib/site';
+import styles from './SiteLayout.module.css';
 
 interface CartContextType {
-  cartItems: any[];
-  addToCart: (product: any, quantity: number, comboSelections?: any) => void;
-  updateQuantity: (cartItemId: string, delta: number) => void;
-  isCartOpen: boolean;
+  cartItems: CartItem[];
+  addToCart: (product: Product, quantity: number, comboSelections?: ComboSelections) => void;
   setIsCartOpen: (open: boolean) => void;
-  siteSettings: any;
+  siteSettings: SiteSettings | null;
+  zones: Zone[];
+  isStoreOpen: boolean;
 }
 
+const CART_KEY = 'rsgrills_cart';
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
 export const useCart = () => {
@@ -25,256 +28,118 @@ export const useCart = () => {
 };
 
 export default function SiteLayout({ children }: { children: React.ReactNode }) {
-  const [siteSettings, setSiteSettings] = useState<any>(null);
-  const [zones, setZones] = useState<any[]>([]);
-  const [pickupLocations, setPickupLocations] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [cartItems, setCartItems] = useState<any[]>([]);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
+  const [zones, setZones] = useState<Zone[]>([]);
+  const [pickupLocations, setPickupLocations] = useState<PickupLocation[]>([]);
+  const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [isInitialized, setIsInitialized] = useState(false);
+  const [toast, setToast] = useState<{ text: string; key: number } | null>(null);
+  const cartLoaded = useRef(false);
 
   useEffect(() => {
-    const savedCart = localStorage.getItem('rsgrills_cart');
-    if (savedCart) {
+    let live = true;
+    (async () => {
+      const [ss, zn, pl] = await Promise.all([
+        supabase.from('site_settings').select('*').limit(1).single(),
+        supabase.from('delivery_zones').select('*').order('price', { ascending: true }),
+        supabase.from('pickup_locations').select('*').order('display_order', { ascending: true }),
+      ]);
+      if (!live) return;
+      if (ss.data) setSiteSettings(ss.data);
+      if (zn.data) setZones(zn.data);
+      if (pl.data) setPickupLocations(pl.data);
+    })().catch(err => console.error('Base data fetch failed:', err));
+    return () => { live = false; };
+  }, []);
+
+  // Read the saved cart after hydration, then keep it in sync.
+  useEffect(() => {
+    if (!cartLoaded.current) {
+      cartLoaded.current = true;
       try {
-        setCartItems(JSON.parse(savedCart));
+        const saved = JSON.parse(localStorage.getItem(CART_KEY) || '[]');
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- localStorage is only readable on the client
+        if (Array.isArray(saved) && saved.length) setCartItems(saved);
       } catch (e) {
         console.error('Error loading cart:', e);
       }
+      return;
     }
-    setIsInitialized(true);
-    fetchBaseData();
-  }, []);
-
-  const fetchBaseData = async () => {
-    try {
-      setLoading(true);
-      const [ssRes, znRes, plRes] = await Promise.all([
-        supabase.from('site_settings').select('*').limit(1).single(),
-        supabase.from('delivery_zones').select('*').order('price', { ascending: true }),
-        supabase.from('pickup_locations').select('*').order('display_order', { ascending: true })
-      ]);
-
-      if (ssRes.data) setSiteSettings(ssRes.data);
-      if (znRes.data) setZones(znRes.data);
-      if (plRes.data) setPickupLocations(plRes.data);
-    } catch (err) {
-      console.error('Base data fetch failed:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+    localStorage.setItem(CART_KEY, JSON.stringify(cartItems));
+  }, [cartItems]);
 
   useEffect(() => {
-    if (isInitialized) {
-      localStorage.setItem('rsgrills_cart', JSON.stringify(cartItems));
-    }
-  }, [cartItems, isInitialized]);
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(t);
+  }, [toast]);
 
-  // Prevent background scrolling when store is closed or cart is open
-  useEffect(() => {
-    const isLocked = siteSettings?.is_store_open === false || isCartOpen;
-    
-    if (isLocked) {
-      document.body.style.overflow = 'hidden';
-      // Keep documentElement scrollable but at 100% height to allow pull-to-refresh
-      document.body.style.height = '100dvh';
-      document.documentElement.style.height = '100dvh';
-      document.documentElement.style.overflowY = 'auto';
-    } else {
-      document.body.style.overflow = 'unset';
-      document.documentElement.style.overflow = 'unset';
-      document.body.style.height = 'unset';
-      document.documentElement.style.height = 'unset';
-    }
+  const isStoreOpen = siteSettings?.is_store_open !== false;
 
-    return () => {
-      document.body.style.overflow = 'unset';
-      document.documentElement.style.overflow = 'unset';
-      document.body.style.height = 'unset';
-      document.documentElement.style.height = 'unset';
-    };
-  }, [siteSettings?.is_store_open, isCartOpen]);
-
-  const addToCart = (product: any, quantity: number, comboSelections?: any) => {
-    if (siteSettings?.is_store_open === false) return;
-    
+  const addToCart = useCallback((product: Product, quantity: number, comboSelections?: ComboSelections) => {
+    if (!isStoreOpen) return;
+    const choices = JSON.stringify(comboSelections ?? {});
     setCartItems(prev => {
-      const existing = prev.find(item => 
-        item.id === product.id && 
-        JSON.stringify(item.comboSelections || null) === JSON.stringify(comboSelections || null)
-      );
-      
-      if (existing) {
-        return prev.map(item => 
-          item === existing ? { ...item, quantity: item.quantity + quantity } : item
-        );
-      }
-      
-      // Calculate extra price from combo options
-      let extraPrice = 0;
-      if (comboSelections) {
-         Object.values(comboSelections).forEach((selections: any) => {
-            selections.forEach((sel: any) => {
-               extraPrice += sel.price || 0;
-            });
-         });
-      }
-      
-      // Use a unique cart item ID so identical products with different options don't merge incorrectly when updating later
-      const cartItemId = `${product.id}-${Date.now()}`;
-      return [...prev, { ...product, cartItemId, quantity, comboSelections, basePrice: product.price, price: product.price + extraPrice }];
+      const existing = prev.find(i => i.id === product.id && JSON.stringify(i.comboSelections ?? {}) === choices);
+      if (existing) return prev.map(i => (i === existing ? { ...i, quantity: i.quantity + quantity } : i));
+      return [...prev, {
+        ...product,
+        cartItemId: `${product.id}-${Date.now()}`,
+        quantity,
+        comboSelections,
+        price: product.price + selectionsTotal(comboSelections),
+      }];
     });
-  };
+    setToast({ text: `${quantity} × ${product.name.trim()} added`, key: Date.now() });
+  }, [isStoreOpen]);
 
-  const updateQuantity = (cartItemId: string, delta: number) => {
-    setCartItems(prev => 
-      prev.map(item => {
-        // Fallback to item.id for items added before this change
-        const identifier = item.cartItemId || item.id;
-        if (identifier === cartItemId) {
-          const newQty = Math.max(0, item.quantity + delta);
-          return { ...item, quantity: newQty };
-        }
-        return item;
-      }).filter(item => item.quantity > 0)
-    );
-  };
+  const updateQuantity = (cartItemId: string, delta: number) =>
+    setCartItems(prev => prev
+      .map(i => ((i.cartItemId || i.id) === cartItemId ? { ...i, quantity: Math.max(0, i.quantity + delta) } : i))
+      .filter(i => i.quantity > 0));
 
-  if (loading || !siteSettings) {
-    return (
-      <div style={{
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: '#FFFFFF',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 10000,
-        gap: '2rem'
-      }}>
-        <div style={{
-          width: '80px',
-          height: '80px',
-          borderRadius: '50%',
-          backgroundColor: '#121212',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'white',
-          boxShadow: '0 10px 25px rgba(0,0,0,0.1)',
-        }}>
-          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M6 13.87A4 4 0 0 1 7.41 6a5.11 5.11 0 0 1 1.05-1.54 5 5 0 0 1 7.08 0A5.11 5.11 0 0 1 16.59 6 4 4 0 0 1 18 13.87V21H6Z"></path>
-            <line x1="6" y1="17" x2="18" y2="17"></line>
-          </svg>
-        </div>
-        <div style={{ textAlign: 'center' }}>
-          <p style={{ fontSize: '1.1rem', fontWeight: 600, color: '#121212', margin: 0 }}>Loading Store...</p>
-        </div>
-      </div>
-    );
-  }
+  const count = cartItems.reduce((n, i) => n + i.quantity, 0);
+  const subtotal = cartItems.reduce((n, i) => n + i.price * i.quantity, 0);
 
   return (
-    <CartContext.Provider value={{ cartItems, addToCart, updateQuantity, isCartOpen, setIsCartOpen, siteSettings }}>
-      <div className={styles.main}>
-        {siteSettings?.is_top_bar_visible && (
-          <div style={{
-            backgroundColor: siteSettings.top_bar_bg_color || '#121212',
-            color: siteSettings.top_bar_text_color || '#FFFFFF',
-            padding: '0.6rem 1rem',
-            textAlign: 'center',
-            fontSize: '0.85rem',
-            fontWeight: 600,
-            position: 'relative',
-            zIndex: 1001
-          }}>
+    <CartContext.Provider value={{ cartItems, addToCart, setIsCartOpen, siteSettings, zones, isStoreOpen }}>
+      <div className={styles.site}>
+        {siteSettings?.is_top_bar_visible && siteSettings.top_bar_text && (
+          <div className={styles.topBar} style={{ background: siteSettings.top_bar_bg_color || undefined, color: siteSettings.top_bar_text_color || undefined }}>
             {siteSettings.top_bar_text}
           </div>
         )}
-        <Header 
-          cartCount={cartItems.reduce((acc, item) => acc + item.quantity, 0)} 
-          onCartClick={() => setIsCartOpen(true)} 
-          settings={siteSettings}
-        />
-
-        <main style={{ minHeight: '80vh' }}>
-          {children}
-        </main>
-
-        <Footer settings={siteSettings} />
-
-        {siteSettings && siteSettings.is_store_open === false && (
-          <div style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(0,0,0,0.7)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '2rem',
-            textAlign: 'center'
-          }}>
-            <div style={{
-              backgroundColor: 'white',
-              padding: '3rem 2rem',
-              borderRadius: '24px',
-              maxWidth: '450px',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)'
-            }}>
-              <div style={{ 
-                width: '80px', 
-                height: '80px', 
-                backgroundColor: '#FFF5F5', 
-                borderRadius: '50%', 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center',
-                margin: '0 auto 1.5rem',
-                color: '#F56565'
-              }}>
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
-              </div>
-              <h2 style={{ fontSize: '1.75rem', fontWeight: 800, color: '#2D3748', marginBottom: '1rem' }}>Store Temporarily Closed</h2>
-              <p style={{ color: '#718096', fontSize: '1.1rem', lineHeight: 1.6, marginBottom: '2rem' }}>
-                We are not taking orders for now. Please check back later or visit our social media for updates.
-              </p>
-              <div style={{ 
-                padding: '1rem', 
-                backgroundColor: '#F7FAFC', 
-                borderRadius: '12px',
-                fontSize: '0.9rem',
-                color: '#4A5568',
-                fontWeight: 600
-              }}>
-                Thanks for your patience! 🍱
-              </div>
-            </div>
+        {!isStoreOpen && (
+          <div className={styles.closed} role="status">
+            <strong>We&apos;re not taking orders right now.</strong> Have a look around and check back soon.
           </div>
         )}
 
-        <CartSidebar 
-          isOpen={isCartOpen} 
+        <Header cartCount={count} onCartClick={() => setIsCartOpen(true)} settings={siteSettings} />
+        <main className={styles.main}>{children}</main>
+        <Footer settings={siteSettings} />
+
+        {count > 0 && (
+          <button type="button" className={styles.mobileCart} onClick={() => setIsCartOpen(true)}>
+            <ShoppingBag size={20} aria-hidden="true" />
+            <span>View order ({count})</span>
+            <strong>{money(subtotal)}</strong>
+          </button>
+        )}
+
+        <div aria-live="polite" className={styles.toastRegion}>
+          {toast && <div key={toast.key} className={styles.toast}>{toast.text}</div>}
+        </div>
+
+        <CartSidebar
+          isOpen={isCartOpen}
           onClose={() => setIsCartOpen(false)}
           items={cartItems}
           onUpdateQuantity={updateQuantity}
-          onRemove={(cartItemId) => {
-            const item = cartItems.find(i => (i.cartItemId || i.id) === cartItemId);
-            if (item) updateQuantity(cartItemId, -item.quantity);
-          }}
           onClearCart={() => setCartItems([])}
           deliveryZones={zones}
           pickupLocations={pickupLocations}
+          isStoreOpen={isStoreOpen}
         />
       </div>
     </CartContext.Provider>

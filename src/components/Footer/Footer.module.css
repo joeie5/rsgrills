@@ -1,0 +1,8 @@
+.footer { background: var(--ink); color: #fff; }
+.grid { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 2.5rem; padding-top: 3.5rem; padding-bottom: 6.5rem; line-height: 1.8; }
+.name { font-family: var(--font-heading); font-weight: 800; font-size: clamp(3rem, 9vw, 7rem); line-height: .85; letter-spacing: -.05em; }
+.links { display: flex; flex-direction: column; align-items: flex-start; }
+.links a { overflow-wrap: anywhere; }
+.links a:hover { color: var(--marigold); }
+.legal { grid-column: 1 / -1; color: #A9B0B3; font-size: .9rem; }
+@media (max-width: 860px) { .grid { grid-template-columns: 1fr; gap: 1.75rem; } }

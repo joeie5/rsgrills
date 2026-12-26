@@ -1,31 +1,18 @@
 import type { Metadata } from "next";
-import { Outfit, Plus_Jakarta_Sans } from "next/font/google";
+import { Bricolage_Grotesque, Instrument_Sans } from "next/font/google";
 import "./globals.css";
 
-const outfit = Outfit({
-  variable: "--font-outfit",
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800", "900"],
-});
-
-const plusJakartaSans = Plus_Jakarta_Sans({
-  variable: "--font-plus-jakarta",
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800"],
-});
+const display = Bricolage_Grotesque({ variable: "--font-display", subsets: ["latin"] });
+const text = Instrument_Sans({ variable: "--font-text", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "RSGrills Storefront",
-  description: "Delicious Grilled Cuisine & Professional Catering Services",
+  title: { default: "RSGrills | West African catering in Peterborough", template: "%s | RSGrills" },
+  description: "Jollof, soups, grills and party trays, cooked in Peterborough for 10 to 200 guests. Order online for delivery or pickup.",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${outfit.variable} ${plusJakartaSans.variable}`}>
+    <html lang="en-GB" className={`${display.variable} ${text.variable}`}>
       <body>{children}</body>
     </html>
   );
